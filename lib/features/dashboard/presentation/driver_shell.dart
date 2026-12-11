@@ -727,6 +727,7 @@ class _DriverAvailabilityCardState extends State<_DriverAvailabilityCard> {
                                 DriverAvailabilityPolicy.canChangeOnlineSwitch(
                                   walletLoaded: walletLoaded,
                                   walletCanGoOnline: wallet.canGoOnline,
+                                  isOnline: displayOnline,
                                   changing: _changing,
                                   requestedOnline: _requestedOnline,
                                 )
@@ -1251,4 +1252,5 @@ class _ProfilePage extends StatelessWidget {
     );
   }
 }
+
 

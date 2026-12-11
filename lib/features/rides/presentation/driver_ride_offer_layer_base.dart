@@ -56,6 +56,7 @@ class _DriverRideOfferLayerState extends State<DriverRideOfferLayer> {
   @override
   void dispose() {
     _expiryTimer?.cancel();
+    unawaited(NotificationAlerts.stopOffer());
     super.dispose();
   }
 
@@ -74,6 +75,7 @@ class _DriverRideOfferLayerState extends State<DriverRideOfferLayer> {
     }
     if (oldWidget.driverId != widget.driverId ||
         oldWidget.service != widget.service) {
+      unawaited(NotificationAlerts.stopOffer());
       _service = widget.service;
       _pendingOffers = _offers.watchPendingOffers(widget.driverId);
     }
@@ -92,6 +94,7 @@ class _DriverRideOfferLayerState extends State<DriverRideOfferLayer> {
       return;
     }
 
+    unawaited(NotificationAlerts.stopOffer());
     setState(() {
       _busyRideId = offer.rideId;
       _errorMessage = null;
@@ -111,6 +114,7 @@ class _DriverRideOfferLayerState extends State<DriverRideOfferLayer> {
       }
 
       if (!mounted || _busyRideId != offer.rideId) return;
+      _expiredVersions.add(_offerVersion(offer));
       ScaffoldMessenger.of(context)
         ..hideCurrentSnackBar()
         ..showSnackBar(
@@ -161,23 +165,18 @@ class _DriverRideOfferLayerState extends State<DriverRideOfferLayer> {
             .toList();
         _scheduleExpiry(offers.isEmpty ? null : offers.first);
         if (offers.isEmpty) {
+          unawaited(NotificationAlerts.stopOffer());
           return Stack(fit: StackFit.expand, children: <Widget>[widget.child]);
         }
 
         final DriverRideOffer offer = offers.first;
-        if (WidgetsBinding.instance.lifecycleState ==
-            AppLifecycleState.resumed) {
-          unawaited(
-            NotificationAlerts.show(
-              eventId: offer.notificationEventId,
-              title: 'New ride request',
-              body:
-                  '${offer.pickupAddress} · ${offer.estimatedFare} ${offer.currencyCode}',
-              urgent: true,
-            ),
-          );
-        }
         final bool busy = _busyRideId == offer.rideId;
+        if (!busy) {
+          unawaited(NotificationAlerts.startOffer(
+            eventId: offer.notificationEventId,
+            expiresAt: offer.expiresAt,
+          ));
+        }
 
         return Stack(
           fit: StackFit.expand,
@@ -398,3 +397,4 @@ class _DriverRideOfferLayerState extends State<DriverRideOfferLayer> {
     _ => Icons.local_taxi_rounded,
   };
 }
+

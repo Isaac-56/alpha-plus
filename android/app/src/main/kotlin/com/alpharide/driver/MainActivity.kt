@@ -12,6 +12,11 @@ import io.flutter.plugin.common.MethodChannel
 import io.flutter.embedding.android.FlutterFragmentActivity
 
 class MainActivity : FlutterFragmentActivity() {
+    private val offerAlarm = OfferAlarm()
+    override fun onDestroy() {
+        offerAlarm.stop()
+        super.onDestroy()
+    }
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         val manager = getSystemService(NotificationManager::class.java)
@@ -33,7 +38,14 @@ class MainActivity : FlutterFragmentActivity() {
         }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "alpha/notifications")
             .setMethodCallHandler { call, result ->
-                if (call.method != "show") {
+                if (call.method == "startOffer") {
+                    offerAlarm.start(call.argument<String>("eventId") ?: "offer",
+                        call.argument<Number>("remainingMs")?.toLong() ?: 0)
+                    result.success(null)
+                } else if (call.method == "stopOffer") {
+                    offerAlarm.stop()
+                    result.success(null)
+                } else if (call.method != "show") {
                     result.notImplemented()
                 } else {
                     try {
@@ -67,3 +79,4 @@ class MainActivity : FlutterFragmentActivity() {
             }
     }
 }
+

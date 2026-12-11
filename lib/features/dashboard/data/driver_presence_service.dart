@@ -62,7 +62,10 @@ class DriverAvailabilityPolicy {
     required bool walletCanGoOnline,
     required bool changing,
     required bool? requestedOnline,
+    bool isOnline = false,
   }) {
+    // Going offline/cancelling must remain available during wallet refresh.
+    if (isOnline && (!changing || requestedOnline == true)) return true;
     if (!walletLoaded || !walletCanGoOnline) return false;
     return !changing || requestedOnline == true;
   }
@@ -397,6 +400,12 @@ class DriverPresenceService {
       );
     }
 
+    final preparation = prepareDriverOnline(
+      _availabilityForOnlineAttempt(),
+      _resolveInitialPosition(),
+    );
+    // Observe errors immediately while old-session cleanup is in progress.
+    unawaited(preparation.then<void>((_) {}).catchError((Object _) {}));
     try {
       await _clearPresence(cancelOnlineAttempt: false);
     } on TimeoutException {
@@ -409,10 +418,7 @@ class DriverPresenceService {
     final (
       PreparedDriverAvailability prepared,
       Position initialPosition,
-    ) = await prepareDriverOnline(
-      _availabilityForOnlineAttempt(),
-      _resolveInitialPosition(),
-    );
+    ) = await preparation;
     if (_onlineAttempt != onlineAttempt) return;
     final String normalizedVehicleType =
         DriverAvailabilityPolicy.normalizedVehicleType(prepared.vehicleType);
@@ -491,18 +497,18 @@ class DriverPresenceService {
 
   Future<PreparedDriverAvailability> _prepareAvailability() async {
     try {
-      return await retryDriverAvailability(() async {
+      return await (() async {
         final HttpsCallableResult<dynamic> result = await _functions
             .httpsCallable(
               'prepareDriverAvailability',
               options: HttpsCallableOptions(
-                timeout: const Duration(seconds: 30),
+                timeout: const Duration(seconds: 12),
               ),
             )
             .call<dynamic>()
-            .timeout(const Duration(seconds: 32));
+            .timeout(const Duration(seconds: 13));
         return PreparedDriverAvailability.fromCallable(result.data);
-      });
+      })();
     } on FirebaseFunctionsException catch (error) {
       throw DriverPresenceException(
         error.message ??
@@ -776,6 +782,7 @@ class DriverPresenceService {
               return;
             }
 
+            if (_confirmedPresenceId == presenceId) return;
             unawaited(
               _restoreConnectedPresence(
                 reference: reference,
@@ -1013,3 +1020,4 @@ class DriverPresenceService {
     );
   }
 }
+
