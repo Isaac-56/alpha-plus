@@ -1,3 +1,4 @@
+import '../../../services/confirmed_action.dart';
 import 'dart:async';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -214,16 +215,27 @@ class DriverActiveRideService {
   Position? _lastTrackedPosition;
   bool _progressUpdateInFlight = false;
   String? _completedRideId;
+  String? _warmedRideId;
   Map<String, dynamic>? _completion;
 
   Map<String, dynamic>? completionForRide(String rideId) =>
       _completedRideId == rideId ? _completion : null;
 
+  Future<void> warmStatusUpdates(String rideId) async {
+    if (_warmedRideId == rideId) return;
+    _warmedRideId = rideId;
+    try {
+      await _functions.httpsCallable('updateRideStatus',
+        options: HttpsCallableOptions(timeout: const Duration(seconds: 15)))
+        .call<dynamic>(<String, dynamic>{'warmup': true});
+    } on Object { /* Real actions report errors; warmup never blocks the UI. */ }
+  }
+
   Future<String?> getAssignedPassengerPhoto(String rideId) async {
     try {
       final HttpsCallableResult<dynamic> result = await _functions
-          .httpsCallable('getAssignedPassengerPhoto')
-          .call<dynamic>(<String, dynamic>{'rideId': rideId});
+          .httpsCallable('getAssignedPassengerPhoto', options: HttpsCallableOptions(timeout: const Duration(seconds: 12)))
+          .call<dynamic>(<String, dynamic>{'rideId': rideId, 'inlineOnly': true});
       final Object? data = result.data;
       if (data is Map &&
           data['imageBase64'] is String &&
@@ -260,7 +272,9 @@ class DriverActiveRideService {
       final Map<String, dynamic>? data = snapshot.data();
       if (!snapshot.exists || data == null) return null;
       try {
-        return DriverActiveRide.fromMap(rideId: snapshot.id, data: data);
+        final ride = DriverActiveRide.fromMap(rideId: snapshot.id, data: data);
+        if (ride.isActive) unawaited(warmStatusUpdates(ride.rideId));
+        return ride;
       } on FormatException {
         return null;
       }
@@ -282,8 +296,22 @@ class DriverActiveRideService {
           request['completionPoint'] = _pointFromPosition(position);
         }
       }
+      if (status != 'completed') {
+        await runConfirmedAction(
+          confirmations: _firestore.collection('rides').doc(rideId)
+              .snapshots(includeMetadataChanges: true).map((snapshot) =>
+                !snapshot.metadata.isFromCache && !snapshot.metadata.hasPendingWrites &&
+                snapshot.data()?['status'] == status),
+          send: () async {
+            await _functions.httpsCallable('updateRideStatus',
+              options: HttpsCallableOptions(timeout: const Duration(seconds: 15)))
+              .call<dynamic>(request);
+          },
+        );
+        return;
+      }
       final HttpsCallableResult<dynamic> result = await _functions
-          .httpsCallable('updateRideStatus')
+          .httpsCallable('updateRideStatus', options: HttpsCallableOptions(timeout: const Duration(seconds: 15)))
           .call<dynamic>(request);
       if (status == 'completed' && result.data is Map) {
         _completedRideId = rideId;
@@ -488,4 +516,5 @@ DateTime? _optionalTimestamp(Object? value) {
   if (value is DateTime) return value;
   return null;
 }
+
 
