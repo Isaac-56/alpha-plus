@@ -400,7 +400,11 @@ void main() {
             .document,
         document,
       );
-      expect(find.byKey(const Key('legalSummaryNotice')), findsOneWidget);
+      if (document == DriverLegalDocument.updates) {
+        expect(find.byKey(const Key('legalSummaryNotice')), findsOneWidget);
+      } else {
+        expect(find.textContaining('ALPHA PLUS DRIVER'), findsOneWidget);
+      }
       await tester.tap(find.byKey(const Key('closeLegalDetails')));
       await tester.pumpAndSettle();
       expect(
@@ -562,8 +566,9 @@ void main() {
     await tester.tap(find.byKey(const Key('phoneLegalDetails')));
     await tester.pumpAndSettle();
     expect(find.text('User Agreement & Privacy'), findsOneWidget);
-    expect(find.text('Driver service guidelines'), findsOneWidget);
-    expect(find.text('Your information'), findsOneWidget);
+    expect(find.text('Driver Terms & Conditions and Privacy Policy'), findsOneWidget);
+    expect(find.byKey(const ValueKey('read-driver-terms')), findsOneWidget);
+    expect(find.byKey(const ValueKey('read-driver-privacy')), findsOneWidget);
     await tester.tap(find.byKey(const Key('closeLegalDetails')));
     await tester.pumpAndSettle();
     expect(auth.requestCount, 0);

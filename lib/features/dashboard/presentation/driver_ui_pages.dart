@@ -1135,12 +1135,12 @@ class DriverLegalHubScreen extends StatelessWidget {
         ),
         const SizedBox(height: 14),
         _SectionCard(
-          title: 'Onboarding summaries',
+          title: 'Driver legal documents',
           children: <Widget>[
             _ActionRow(
               icon: Icons.description_outlined,
               title: 'Driver service agreement',
-              subtitle: 'Current onboarding summary',
+              subtitle: 'Full Driver Terms & Conditions',
               onTap: () => _push(
                 context,
                 const DriverLegalDetailsScreen(
@@ -1150,7 +1150,7 @@ class DriverLegalHubScreen extends StatelessWidget {
             ),
             _ActionRow(
               icon: Icons.privacy_tip_outlined,
-              title: 'Privacy summary',
+              title: 'Driver Privacy Policy',
               subtitle: 'How driver information is used',
               onTap: () => _push(
                 context,

@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../lib/legal/legal_document_screen.dart';
-import '../lib/legal/passenger_legal_content.dart';
+import '../lib/legal/driver_policy_content.dart';
 
 void main() {
   testWidgets('each document opens separately and back retains entered text', (tester) async {
@@ -12,10 +12,10 @@ void main() {
       TextField(controller: controller),
       const LegalDocumentLinks(),
     ]))));
-    for (final document in PassengerLegalDocument.values) {
-      await tester.tap(find.byKey(ValueKey('read-passenger-${document.name}')));
+    for (final document in DriverPolicyDocument.values) {
+      await tester.tap(find.byKey(ValueKey('read-driver-${document.name}')));
       await tester.pumpAndSettle();
-      expect(find.text(PassengerLegalContent.paragraphs(document).first.text), findsOneWidget);
+      expect(find.text(DriverPolicyContent.paragraphs(document).first.text), findsOneWidget);
       await tester.pageBack();
       await tester.pumpAndSettle();
       expect(controller.text, '920123456');
@@ -33,10 +33,10 @@ void main() {
         data: MediaQuery.of(context).copyWith(textScaler: const TextScaler.linear(2)),
         child: child!,
       ),
-      home: const LegalDocumentScreen(document: PassengerLegalDocument.privacy, passengerReference: true),
+      home: const LegalDocumentScreen(document: DriverPolicyDocument.privacy),
     ));
     await tester.pumpAndSettle();
-    expect(find.textContaining('Passenger document — for reference.'), findsOneWidget);
+
     expect(tester.takeException(), isNull);
     await tester.drag(find.byType(ListView), const Offset(0, -500));
     await tester.pumpAndSettle();
@@ -44,7 +44,7 @@ void main() {
   });
 
   test('both supplied documents include their final sections', () {
-    expect(PassengerLegalContent.terms.any((p) => p.text == '27. Severability and contact'), isTrue);
-    expect(PassengerLegalContent.privacy.any((p) => p.text == '19. Updates and governing principles'), isTrue);
+    expect(DriverPolicyContent.terms.any((p) => p.text == '27. Severability and contact'), isTrue);
+    expect(DriverPolicyContent.privacy.any((p) => p.text.startsWith('End of Alpha Plus Driver Privacy Policy')), isTrue);
   });
 }

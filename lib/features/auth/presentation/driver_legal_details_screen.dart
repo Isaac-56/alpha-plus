@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../../core/widgets/onboarding_scaffold.dart';
 import '../data/driver_legal_content.dart';
 import '../../../../legal/legal_document_screen.dart';
+import '../../../../legal/driver_policy_content.dart';
 
 class DriverLegalDetailsScreen extends StatelessWidget {
   const DriverLegalDetailsScreen({required this.document, super.key});
@@ -11,10 +12,10 @@ class DriverLegalDetailsScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final bool showService = document == DriverLegalDocument.overview ||
-        document == DriverLegalDocument.service;
-    final bool showPrivacy = document == DriverLegalDocument.overview ||
-        document == DriverLegalDocument.privacy;
+    if (document == DriverLegalDocument.service || document == DriverLegalDocument.privacy) {
+      return LegalDocumentScreen(document: document == DriverLegalDocument.service
+          ? DriverPolicyDocument.terms : DriverPolicyDocument.privacy);
+    }
     return OnboardingScaffold(
       authStyle: true,
       centerHeader: true,
@@ -31,29 +32,17 @@ class DriverLegalDetailsScreen extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
-          if (showService)
-            const _LegalSummarySection(
-              title: 'Driver service guidelines',
-              body: DriverLegalContent.serviceSummary,
-            ),
-          if (showService && showPrivacy) const SizedBox(height: 24),
-          if (showPrivacy)
-            const _LegalSummarySection(
-              title: 'Your information',
-              body: DriverLegalContent.privacySummary,
-            ),
+          if (document == DriverLegalDocument.overview) ...<Widget>[
+            const Text('Driver Terms & Conditions and Privacy Policy', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w700, height: 1.35)),
+            const SizedBox(height: 12),
+            const Text('Read the full driver documents before continuing. Opening a document does not change your acceptance.', style: TextStyle(fontSize: 17, height: 1.65)),
+            const LegalDocumentLinks(),
+          ],
           if (document == DriverLegalDocument.updates)
             const _LegalSummarySection(
               title: 'Your choice',
               body: DriverLegalContent.updatesSummary,
             ),
-          if (document != DriverLegalDocument.updates) ...<Widget>[
-            const SizedBox(height: 28),
-            const Text('Passenger documents — reference', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700, height: 1.35)),
-            const SizedBox(height: 10),
-            const Text('These AlphaRide documents apply to passengers. They do not replace your driver agreement or driver privacy notice.', style: TextStyle(fontSize: 17, height: 1.65)),
-            const LegalDocumentLinks(passengerReference: true),
-          ],
           const SizedBox(height: 28),
           Container(
             key: const Key('legalSummaryNotice'),
