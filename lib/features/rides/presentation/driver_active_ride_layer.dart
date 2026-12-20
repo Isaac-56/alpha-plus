@@ -1,3 +1,4 @@
+import '../../../receipts/trip_receipt.dart';
 import '../../../core/widgets/visible_clock.dart';
 import 'dart:async';
 
@@ -172,6 +173,10 @@ class _DriverActiveRideLayerState extends State<DriverActiveRideLayer> {
                 ],
               ),
               actions: <Widget>[
+                TextButton(
+                  onPressed: () => openTripReceipt(context, ride.rideId),
+                  child: const Text('View receipt / Share PDF'),
+                ),
                 TextButton(
                   onPressed: () => Navigator.pop(context),
                   child: const Text('Done'),
