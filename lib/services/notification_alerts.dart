@@ -6,6 +6,33 @@ class NotificationAlerts {
   static const MethodChannel _channel = MethodChannel('alpha/notifications');
   static final Set<String> _delivered = <String>{};
 
+  static String? _activeOffer;
+
+  static Future<void> startOffer({required String eventId, required DateTime expiresAt}) async {
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return;
+    if (_activeOffer == eventId) return;
+    final remaining = expiresAt.difference(DateTime.now()).inMilliseconds;
+    if (remaining <= 0) { await stopOffer(); return; }
+    _activeOffer = eventId;
+    try {
+      await _channel.invokeMethod<void>('startOffer', <String, Object>{
+        'eventId': eventId, 'remainingMs': remaining,
+      });
+    } on PlatformException {
+      if (_activeOffer == eventId) _activeOffer = null;
+    } on MissingPluginException {
+      if (_activeOffer == eventId) _activeOffer = null;
+    }
+  }
+
+  static Future<void> stopOffer() async {
+    if (_activeOffer == null) return;
+    _activeOffer = null;
+    try { await _channel.invokeMethod<void>('stopOffer'); }
+    on PlatformException { /* UI actions must remain available without audio. */ }
+    on MissingPluginException { /* Unsupported platform. */ }
+  }
+
   static Future<void> show({
     required String eventId,
     required String title,
@@ -30,3 +57,4 @@ class NotificationAlerts {
     }
   }
 }
+

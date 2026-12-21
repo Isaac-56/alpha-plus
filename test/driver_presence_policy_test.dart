@@ -2,6 +2,14 @@ import 'package:alpha_plus/features/dashboard/data/driver_presence_service.dart'
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  test('wallet refresh cannot prevent going offline or cancelling Online', () {
+    for (final changing in [false, true]) {
+      expect(DriverAvailabilityPolicy.canChangeOnlineSwitch(
+        walletLoaded: false, walletCanGoOnline: false, changing: changing,
+        requestedOnline: changing ? true : null, isOnline: true,
+      ), isTrue);
+    }
+  });
   group('PreparedDriverAvailability', () {
     test('uses the server vehicle category and optional active ride', () {
       final PreparedDriverAvailability prepared =
@@ -237,3 +245,4 @@ void main() {
     });
   });
 }
+

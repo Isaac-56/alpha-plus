@@ -1,3 +1,5 @@
+import '../../../receipts/trip_receipt.dart';
+import '../../../core/widgets/visible_clock.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -171,6 +173,10 @@ class _DriverActiveRideLayerState extends State<DriverActiveRideLayer> {
                 ],
               ),
               actions: <Widget>[
+                TextButton(
+                  onPressed: () => openTripReceipt(context, ride.rideId),
+                  child: const Text('View receipt / Share PDF'),
+                ),
                 TextButton(
                   onPressed: () => Navigator.pop(context),
                   child: const Text('Done'),
@@ -753,14 +759,8 @@ class _DriverWaitingStatus extends StatelessWidget {
       return Text(waitingPolicy, style: Theme.of(context).textTheme.bodySmall);
     }
 
-    return StreamBuilder<int>(
-      stream: Stream<int>.periodic(
-        const Duration(seconds: 1),
-        (int tick) => tick,
-      ),
-      initialData: 0,
-      builder: (BuildContext context, AsyncSnapshot<int> snapshot) {
-        final DateTime now = DateTime.now();
+    return VisibleClock(
+      builder: (BuildContext context, DateTime now) {
         final int totalSeconds = ride.waitingSecondsAt(now);
         final int activeSeconds = ride.waitingStartedAt == null
             ? 0
@@ -812,4 +812,5 @@ class _DriverWaitingStatus extends StatelessWidget {
     return '$minutes:${seconds.toString().padLeft(2, '0')}';
   }
 }
+
 

@@ -1,3 +1,4 @@
+import '../../../receipts/trip_receipt.dart';
 import 'package:flutter/material.dart';
 
 import '../../../core/theme/app_colors.dart';
@@ -268,6 +269,12 @@ class DriverMoneyPage extends StatelessWidget {
                   ),
                 ],
                 const SizedBox(height: 20),
+                if (trip.isCompleted)
+                  TextButton.icon(
+                    onPressed: () => openTripReceipt(sheetContext, trip.rideId),
+                    icon: const Icon(Icons.receipt_long),
+                    label: const Text('View receipt / Share PDF'),
+                  ),
                 FilledButton(
                   onPressed: () => Navigator.pop(sheetContext),
                   style: FilledButton.styleFrom(

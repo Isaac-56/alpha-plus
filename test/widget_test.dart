@@ -182,7 +182,14 @@ void main() {
       tester.widget<TextField>(find.byKey(const Key('otpField'))).enabled,
       isFalse,
     );
-    await tester.pump(const Duration(seconds: 31));
+    for (var second = 0; second < 60; second++) {
+      await tester.pump(const Duration(seconds: 1));
+      if (second == 29) {
+        await tester.tap(find.byKey(const Key('resendOtpButton')));
+        await tester.pump();
+        expect(auth.requestCount, 0);
+      }
+    }
     expect(
       tester
           .widget<TextButton>(find.byKey(const Key('resendOtpButton')))
@@ -217,7 +224,10 @@ void main() {
       ),
     );
     await tester.enterText(find.byKey(const Key('otpField')), '12');
-    await tester.pump(const Duration(seconds: 31));
+    // Advance periodic countdown ticks individually; the production cooldown is 60s.
+    for (int second = 0; second < 60; second++) {
+      await tester.pump(const Duration(seconds: 1));
+    }
     await tester.ensureVisible(find.byKey(const Key('resendOtpButton')));
     await tester.tap(find.byKey(const Key('resendOtpButton')));
     await tester.pump();
@@ -390,7 +400,11 @@ void main() {
             .document,
         document,
       );
-      expect(find.byKey(const Key('legalSummaryNotice')), findsOneWidget);
+      if (document == DriverLegalDocument.updates) {
+        expect(find.byKey(const Key('legalSummaryNotice')), findsOneWidget);
+      } else {
+        expect(find.textContaining('ALPHA PLUS DRIVER'), findsOneWidget);
+      }
       await tester.tap(find.byKey(const Key('closeLegalDetails')));
       await tester.pumpAndSettle();
       expect(
@@ -552,8 +566,9 @@ void main() {
     await tester.tap(find.byKey(const Key('phoneLegalDetails')));
     await tester.pumpAndSettle();
     expect(find.text('User Agreement & Privacy'), findsOneWidget);
-    expect(find.text('Driver service guidelines'), findsOneWidget);
-    expect(find.text('Your information'), findsOneWidget);
+    expect(find.text('Driver Terms & Conditions and Privacy Policy'), findsOneWidget);
+    expect(find.byKey(const ValueKey('read-driver-terms')), findsOneWidget);
+    expect(find.byKey(const ValueKey('read-driver-privacy')), findsOneWidget);
     await tester.tap(find.byKey(const Key('closeLegalDetails')));
     await tester.pumpAndSettle();
     expect(auth.requestCount, 0);
@@ -1268,3 +1283,4 @@ class _FakeDriverProfileStore implements DriverProfileStore {
     required DriverRegistration registration,
   }) async {}
 }
+
