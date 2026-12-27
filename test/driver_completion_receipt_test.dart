@@ -51,6 +51,7 @@ class _ActiveRides extends DriverActiveRideService {
     'platformFee': 3270,
     'driverNetFare': 29430,
     'receiptNumber': 'AR-TEST',
+    'actualDistanceMeters': 4200,
   };
 }
 
@@ -145,7 +146,7 @@ void main() {
       service.completion.complete();
       await tester.pumpAndSettle();
       expect(find.text('Trip completed'), findsOneWidget);
-      expect(find.text('Final fare: 32700 SSP'), findsOneWidget);
+      expect(find.text('32,700 SSP'), findsOneWidget);
       expect(service.watchedRides, 1);
       await tester.tap(find.text('Done'));
       await tester.pumpAndSettle();
@@ -156,3 +157,4 @@ void main() {
     },
   );
 }
+

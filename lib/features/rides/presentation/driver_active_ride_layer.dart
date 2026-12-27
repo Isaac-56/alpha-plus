@@ -1,4 +1,4 @@
-import '../../../receipts/trip_receipt.dart';
+import '../../../receipts/trip_completion_sheet.dart';
 import '../../../core/widgets/visible_clock.dart';
 import 'dart:async';
 
@@ -144,43 +144,28 @@ class _DriverActiveRideLayerState extends State<DriverActiveRideLayer> {
           ride.rideId,
         );
         if (receipt != null && receipt['finalFare'] is num) {
-          await showDialog<void>(
+          final total = (receipt['finalFare'] as num).round();
+          String money(Object? value) => TripCompletionSheet.amount(
+            value is num ? value : 0, ride.currencyCode);
+          await showModalBottomSheet<void>(
             context: context,
-            builder: (BuildContext context) => AlertDialog(
-              scrollable: true,
-              title: const Text('Trip completed'),
-              content: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: <Widget>[
-                  Text(
-                    'Final fare: ${receipt['finalFare']} ${ride.currencyCode}',
-                    style: Theme.of(context).textTheme.headlineSmall,
-                  ),
-                  const SizedBox(height: 12),
-                  Text('Payment: ${ride.paymentMethod}'),
-                  Text(
-                    'Waiting: ${receipt['waitingCharge'] ?? 0} ${ride.currencyCode}',
-                  ),
-                  Text(
-                    'Alpha fee: ${receipt['platformFee'] ?? 0} ${ride.currencyCode}',
-                  ),
-                  Text(
-                    'Your earnings: ${receipt['driverNetFare'] ?? 0} ${ride.currencyCode}',
-                  ),
-                  if (receipt['receiptNumber'] != null)
-                    Text('Receipt ${receipt['receiptNumber']}'),
-                ],
-              ),
-              actions: <Widget>[
-                TextButton(
-                  onPressed: () => openTripReceipt(context, ride.rideId),
-                  child: const Text('View receipt / Share PDF'),
-                ),
-                TextButton(
-                  onPressed: () => Navigator.pop(context),
-                  child: const Text('Done'),
-                ),
+            isScrollControlled: true,
+            isDismissible: false,
+            enableDrag: false,
+            backgroundColor: Colors.transparent,
+            builder: (sheetContext) => TripCompletionSheet(
+              rideId: ride.rideId,
+              total: total,
+              currency: ride.currencyCode,
+              subtitle: 'Great work. Your trip summary is ready.',
+              onDone: () => Navigator.pop(sheetContext),
+              details: [
+                if (receipt['actualDistanceMeters'] is num)
+                  ('Distance travelled', '${((receipt['actualDistanceMeters'] as num) / 1000).toStringAsFixed(2)} km'),
+                ('Payment method', ride.paymentMethod == 'cash' ? 'Cash' : ride.paymentMethod),
+                ('Waiting charge', money(receipt['waitingCharge'])),
+                ('Alpha fee', money(receipt['platformFee'])),
+                ('Your earnings', money(receipt['driverNetFare'])),
               ],
             ),
           );
@@ -812,5 +797,6 @@ class _DriverWaitingStatus extends StatelessWidget {
     return '$minutes:${seconds.toString().padLeft(2, '0')}';
   }
 }
+
 
 

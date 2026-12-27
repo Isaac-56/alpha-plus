@@ -14,7 +14,7 @@ Future<Position?> resolveCompletionLocation({
     if (position == null) return false;
     final Duration age = now().difference(position.timestamp);
     return !age.isNegative &&
-        age <= const Duration(seconds: 15) &&
+        age <= Duration(seconds: position.speed > 1 ? 3 : 15) &&
         position.accuracy.isFinite &&
         position.accuracy >= 0 &&
         position.accuracy <= 100 &&
@@ -27,18 +27,17 @@ Future<Position?> resolveCompletionLocation({
   Position? position = trackedPosition();
   if (usable(position)) return position;
   try {
-    position = await currentPosition().timeout(const Duration(seconds: 12));
+    position = await lastKnownPosition().timeout(const Duration(milliseconds: 500));
     if (usable(position)) return position;
-  } on Object {
-    // A stream fix may have arrived while the one-shot GPS request was pending.
-  }
+  } on Object { /* Continue with live GPS. */ }
   position = trackedPosition();
   if (usable(position)) return position;
   try {
-    position = await lastKnownPosition().timeout(const Duration(seconds: 1));
+    position = await currentPosition().timeout(const Duration(seconds: 12));
     if (usable(position)) return position;
-  } on Object {
-    // Preserve the active trip when no trustworthy completion point is available.
-  }
+  } on Object { /* A stream fix may have arrived in the meantime. */ }
+  position = trackedPosition();
+  if (usable(position)) return position;
   return null;
 }
+
