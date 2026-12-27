@@ -271,9 +271,14 @@ class _DriverActiveRideLayerState extends State<DriverActiveRideLayer> {
           stream: _rideUpdates,
           builder: (BuildContext context, AsyncSnapshot<DriverActiveRide?> rideSnapshot) {
             final DriverActiveRide? ride = rideSnapshot.data;
-            if (activeSnapshot.hasError ||
-                rideId == null ||
-                rideSnapshot.hasError ||
+            // A temporary listener error or reconnection is not a trip end.
+            // Retain captured fixes and continue GPS sampling during outages.
+            if (activeSnapshot.hasError || rideSnapshot.hasError ||
+                activeSnapshot.connectionState == ConnectionState.waiting ||
+                (rideId != null && rideSnapshot.connectionState == ConnectionState.waiting && ride == null)) {
+              return Stack(fit: StackFit.expand, children: <Widget>[widget.child]);
+            }
+            if (rideId == null ||
                 ride == null ||
                 ride.rideId != rideId ||
                 !ride.isActive) {
