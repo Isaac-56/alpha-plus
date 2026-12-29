@@ -70,24 +70,11 @@ class _PhoneLoginScreenState extends State<PhoneLoginScreen> {
     });
 
     try {
-      final PhoneVerificationSession session = await _authService.requestCode(
-        phoneNumber: '+211$number',
-      );
-      if (!mounted) {
-        return;
-      }
-
-      if (session.automaticallyVerified) {
-        Navigator.of(context).popUntil((Route<dynamic> route) => route.isFirst);
-        return;
-      }
-
       await Navigator.of(context).push(
         MaterialPageRoute<void>(
           builder: (_) => OtpScreen(
             phoneNumber: '+211 $number',
-            verificationId: session.verificationId,
-            resendToken: session.resendToken,
+            verificationId: '',
             authService: _authService,
           ),
         ),

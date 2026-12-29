@@ -5,6 +5,7 @@ import '../../../core/theme/app_colors.dart';
 import '../../../core/widgets/retained_stream_builder.dart';
 import '../../../core/widgets/alpha_components.dart';
 import '../../wallet/data/driver_wallet_service.dart';
+import '../../wallet/presentation_top_up_page.dart';
 import '../data/driver_trip_history_service.dart';
 
 class DriverMoneyPage extends StatelessWidget {
@@ -71,6 +72,14 @@ class DriverMoneyPage extends StatelessWidget {
                   const _MoneyHeader(),
                   const SizedBox(height: 16),
                   _DriverWalletCard(driverId: driverId),
+                  const SizedBox(height: 8),
+                  OutlinedButton.icon(
+                    onPressed: () => Navigator.of(context).push(
+                      MaterialPageRoute<void>(builder: (_) => const DriverTopUpPage()),
+                    ),
+                    icon: const Icon(Icons.receipt_long_outlined),
+                    label: const Text('Submit wallet payment proof'),
+                  ),
                   const SizedBox(height: 12),
                   _MetricPair(
                     first: _MetricCard(
@@ -842,3 +851,4 @@ const List<String> _months = <String>[
   'Nov',
   'Dec',
 ];
+
