@@ -110,7 +110,7 @@ class _AgreementsScreenState extends State<AgreementsScreen> {
             _AgreementChoiceCard(
               title: 'Driver Service Agreement',
               requirement: 'Required acknowledgement',
-              description: 'I have read the driver service and privacy summaries.',
+              description: 'I agree to the Driver Terms & Conditions and acknowledge the Driver Privacy Policy.',
               checkboxKey: const Key('driverAgreementCheckbox'),
               value: _accepted,
               onChanged: _submitting
@@ -134,7 +134,7 @@ class _AgreementsScreenState extends State<AgreementsScreen> {
                   onPressed: _submitting
                       ? null
                       : () => _openDetails(DriverLegalDocument.privacy),
-                  child: const Text('Privacy summary'),
+                  child: const Text('Driver Privacy Policy'),
                 ),
               ],
             ),
@@ -277,3 +277,4 @@ class _AgreementChoiceCard extends StatelessWidget {
     );
   }
 }
+

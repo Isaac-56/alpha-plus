@@ -1,3 +1,5 @@
+import '../../../receipts/trip_completion_sheet.dart';
+import '../../../core/widgets/visible_clock.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -106,26 +108,19 @@ class _DriverActiveRideLayerState extends State<DriverActiveRideLayer> {
     if (nextStatus == null || _busyRideId != null) return;
 
     if (nextStatus == 'completed') {
-      final bool? confirmed = await showDialog<bool>(
+      final bool? confirmed = await showModalBottomSheet<bool>(
         context: context,
-        builder: (BuildContext context) {
-          return AlertDialog(
-            title: const Text('End this trip here?'),
-            content: const Text(
-              'The current location becomes the actual drop-off point. The final fare will be recalculated from the distance travelled, including any customer waiting charge.',
-            ),
-            actions: <Widget>[
-              TextButton(
-                onPressed: () => Navigator.pop(context, false),
-                child: const Text('Not yet'),
-              ),
-              FilledButton(
-                onPressed: () => Navigator.pop(context, true),
-                child: const Text('End trip here'),
-              ),
-            ],
-          );
-        },
+        isScrollControlled: true,
+        useSafeArea: true,
+        enableDrag: false,
+        showDragHandle: false,
+        backgroundColor: Theme.of(context).colorScheme.surface,
+        constraints: const BoxConstraints(maxWidth: 560),
+        shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+        ),
+        clipBehavior: Clip.antiAlias,
+        builder: (_) => const _EndTripConfirmationSheet(),
       );
       if (confirmed != true || !mounted) return;
     }
@@ -142,39 +137,28 @@ class _DriverActiveRideLayerState extends State<DriverActiveRideLayer> {
           ride.rideId,
         );
         if (receipt != null && receipt['finalFare'] is num) {
-          await showDialog<void>(
+          final total = (receipt['finalFare'] as num).round();
+          String money(Object? value) => TripCompletionSheet.amount(
+            value is num ? value : 0, ride.currencyCode);
+          await showModalBottomSheet<void>(
             context: context,
-            builder: (BuildContext context) => AlertDialog(
-              scrollable: true,
-              title: const Text('Trip completed'),
-              content: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: <Widget>[
-                  Text(
-                    'Final fare: ${receipt['finalFare']} ${ride.currencyCode}',
-                    style: Theme.of(context).textTheme.headlineSmall,
-                  ),
-                  const SizedBox(height: 12),
-                  Text('Payment: ${ride.paymentMethod}'),
-                  Text(
-                    'Waiting: ${receipt['waitingCharge'] ?? 0} ${ride.currencyCode}',
-                  ),
-                  Text(
-                    'Alpha fee: ${receipt['platformFee'] ?? 0} ${ride.currencyCode}',
-                  ),
-                  Text(
-                    'Your earnings: ${receipt['driverNetFare'] ?? 0} ${ride.currencyCode}',
-                  ),
-                  if (receipt['receiptNumber'] != null)
-                    Text('Receipt ${receipt['receiptNumber']}'),
-                ],
-              ),
-              actions: <Widget>[
-                TextButton(
-                  onPressed: () => Navigator.pop(context),
-                  child: const Text('Done'),
-                ),
+            isScrollControlled: true,
+            isDismissible: false,
+            enableDrag: false,
+            backgroundColor: Colors.transparent,
+            builder: (sheetContext) => TripCompletionSheet(
+              rideId: ride.rideId,
+              total: total,
+              currency: ride.currencyCode,
+              subtitle: 'Great work. Your trip summary is ready.',
+              onDone: () => Navigator.pop(sheetContext),
+              details: [
+                if (receipt['actualDistanceMeters'] is num)
+                  ('Distance travelled', '${((receipt['actualDistanceMeters'] as num) / 1000).toStringAsFixed(2)} km'),
+                ('Payment method', ride.paymentMethod == 'cash' ? 'Cash' : ride.paymentMethod),
+                ('Waiting charge', money(receipt['waitingCharge'])),
+                ('Alpha fee', money(receipt['platformFee'])),
+                ('Your earnings', money(receipt['driverNetFare'])),
               ],
             ),
           );
@@ -280,9 +264,14 @@ class _DriverActiveRideLayerState extends State<DriverActiveRideLayer> {
           stream: _rideUpdates,
           builder: (BuildContext context, AsyncSnapshot<DriverActiveRide?> rideSnapshot) {
             final DriverActiveRide? ride = rideSnapshot.data;
-            if (activeSnapshot.hasError ||
-                rideId == null ||
-                rideSnapshot.hasError ||
+            // A temporary listener error or reconnection is not a trip end.
+            // Retain captured fixes and continue GPS sampling during outages.
+            if (activeSnapshot.hasError || rideSnapshot.hasError ||
+                activeSnapshot.connectionState == ConnectionState.waiting ||
+                (rideId != null && rideSnapshot.connectionState == ConnectionState.waiting && ride == null)) {
+              return Stack(fit: StackFit.expand, children: <Widget>[widget.child]);
+            }
+            if (rideId == null ||
                 ride == null ||
                 ride.rideId != rideId ||
                 !ride.isActive) {
@@ -558,6 +547,149 @@ class _DriverActiveRideLayerState extends State<DriverActiveRideLayer> {
   };
 }
 
+class _EndTripConfirmationSheet extends StatelessWidget {
+  const _EndTripConfirmationSheet();
+
+  @override
+  Widget build(BuildContext context) {
+    final ThemeData theme = Theme.of(context);
+    final ColorScheme colors = theme.colorScheme;
+
+    Widget detail(IconData icon, String title, String description) {
+      return Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Icon(icon, size: 23, color: colors.onSurface),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Text(
+                  title,
+                  style: theme.textTheme.titleSmall?.copyWith(
+                    color: colors.onSurface,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  description,
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    color: colors.onSurfaceVariant,
+                    height: 1.4,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      );
+    }
+
+    return SafeArea(
+      top: false,
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(20, 24, 20, 16),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            Center(
+              child: Container(
+                width: 64,
+                height: 64,
+                decoration: const BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: AppColors.primary,
+                ),
+                child: const Icon(
+                  Icons.flag_rounded,
+                  size: 32,
+                  color: AppColors.ink,
+                ),
+              ),
+            ),
+            const SizedBox(height: 16),
+            Text(
+              'End this trip here?',
+              textAlign: TextAlign.center,
+              style: theme.textTheme.headlineSmall?.copyWith(
+                color: colors.onSurface,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              'Confirm only when the passenger has reached their drop-off point.',
+              textAlign: TextAlign.center,
+              style: theme.textTheme.bodyMedium?.copyWith(
+                color: colors.onSurfaceVariant,
+              ),
+            ),
+            const SizedBox(height: 20),
+            Container(
+              padding: const EdgeInsets.all(16),
+              decoration: BoxDecoration(
+                color: colors.surfaceContainerLow,
+                borderRadius: BorderRadius.circular(18),
+                border: Border.all(color: colors.outlineVariant),
+              ),
+              child: Column(
+                children: <Widget>[
+                  detail(
+                    Icons.location_on_outlined,
+                    'Drop-off location',
+                    'Your current location will be saved as the actual drop-off point.',
+                  ),
+                  const SizedBox(height: 12),
+                  Divider(height: 1, color: colors.outlineVariant),
+                  const SizedBox(height: 12),
+                  detail(
+                    Icons.receipt_long_outlined,
+                    'Final fare',
+                    'Calculated from the distance travelled and any customer waiting charge.',
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 20),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              style: FilledButton.styleFrom(
+                backgroundColor: AppColors.primary,
+                foregroundColor: AppColors.ink,
+                minimumSize: const Size.fromHeight(AppSpacing.actionHeight),
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(AppSpacing.controlRadius),
+                ),
+                textStyle: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+              ),
+              child: const Text('End trip here', textAlign: TextAlign.center),
+            ),
+            const SizedBox(height: 8),
+            OutlinedButton(
+              onPressed: () => Navigator.pop(context, false),
+              style: OutlinedButton.styleFrom(
+                foregroundColor: colors.onSurface,
+                minimumSize: const Size.fromHeight(AppSpacing.actionHeight),
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+                side: BorderSide(color: colors.outlineVariant),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(AppSpacing.controlRadius),
+                ),
+                textStyle: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+              ),
+              child: const Text('Continue trip', textAlign: TextAlign.center),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 class _PassengerContact extends StatefulWidget {
   const _PassengerContact({
     required this.ride,
@@ -753,14 +885,8 @@ class _DriverWaitingStatus extends StatelessWidget {
       return Text(waitingPolicy, style: Theme.of(context).textTheme.bodySmall);
     }
 
-    return StreamBuilder<int>(
-      stream: Stream<int>.periodic(
-        const Duration(seconds: 1),
-        (int tick) => tick,
-      ),
-      initialData: 0,
-      builder: (BuildContext context, AsyncSnapshot<int> snapshot) {
-        final DateTime now = DateTime.now();
+    return VisibleClock(
+      builder: (BuildContext context, DateTime now) {
         final int totalSeconds = ride.waitingSecondsAt(now);
         final int activeSeconds = ride.waitingStartedAt == null
             ? 0
@@ -812,4 +938,6 @@ class _DriverWaitingStatus extends StatelessWidget {
     return '$minutes:${seconds.toString().padLeft(2, '0')}';
   }
 }
+
+
 

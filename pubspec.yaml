@@ -28,6 +28,10 @@ environment:
 # the latest version available on pub.dev. To see which dependencies have newer
 # versions available, run `flutter pub outdated`.
 dependencies:
+  # Match the image decoder verified with our pinned PDF dependencies.
+  image: 4.8.0
+  pdf: 3.12.0
+  share_plus: ^12.0.2
   local_auth: ^3.0.2
   flutter:
     sdk: flutter

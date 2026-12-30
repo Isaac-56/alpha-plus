@@ -67,7 +67,7 @@ void main() {
     expect(
       await resolveCompletionLocation(
         trackedPosition: () => null,
-        currentPosition: () async => throw TimeoutException('GPS timeout'),
+        currentPosition: () async => throw StateError('must not request again'),
         lastKnownPosition: () async => point,
         clock: () => now,
       ),
@@ -95,3 +95,4 @@ void main() {
     }
   });
 }
+

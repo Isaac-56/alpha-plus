@@ -12,6 +12,15 @@ import io.flutter.plugin.common.MethodChannel
 import io.flutter.embedding.android.FlutterFragmentActivity
 
 class MainActivity : FlutterFragmentActivity() {
+    private val offerAlarm = OfferAlarm()
+    override fun onPause() {
+        offerAlarm.stop()
+        super.onPause()
+    }
+    override fun onDestroy() {
+        offerAlarm.stop()
+        super.onDestroy()
+    }
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         val manager = getSystemService(NotificationManager::class.java)
@@ -21,6 +30,7 @@ class MainActivity : FlutterFragmentActivity() {
         val soundUri = Uri.parse("android.resource://$packageName/raw/$soundName")
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             for ((id, name, importance) in listOf(
+                Triple("alpha_driver_requests_v3", "Incoming ride requests", NotificationManager.IMPORTANCE_HIGH),
                 Triple("alpha_ride_alerts_luxe_v2", "Ride requests and updates", NotificationManager.IMPORTANCE_HIGH),
                 Triple("alpha_updates_luxe_v2", "News and discounts", NotificationManager.IMPORTANCE_DEFAULT)
             )) {
@@ -33,7 +43,14 @@ class MainActivity : FlutterFragmentActivity() {
         }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "alpha/notifications")
             .setMethodCallHandler { call, result ->
-                if (call.method != "show") {
+                if (call.method == "startOffer") {
+                    offerAlarm.start(call.argument<String>("eventId") ?: "offer",
+                        call.argument<Number>("remainingMs")?.toLong() ?: 0)
+                    result.success(null)
+                } else if (call.method == "stopOffer") {
+                    offerAlarm.stop()
+                    result.success(null)
+                } else if (call.method != "show") {
                     result.notImplemented()
                 } else {
                     try {
@@ -67,3 +84,4 @@ class MainActivity : FlutterFragmentActivity() {
             }
     }
 }
+

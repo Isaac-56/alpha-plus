@@ -1,9 +1,12 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../../core/theme/app_colors.dart';
 import '../../../core/widgets/onboarding_scaffold.dart';
 import '../data/driver_auth_service.dart';
+import '../../../services/whatsapp_auth_service.dart';
 import '../data/driver_legal_content.dart';
 import 'driver_legal_details_screen.dart';
 import 'otp_screen.dart';
@@ -23,6 +26,7 @@ class _PhoneLoginScreenState extends State<PhoneLoginScreen> {
   late final DriverAuthService _authService;
   bool _agreedToLegal = false;
   bool _submitting = false;
+  bool _verificationWarmed = false;
   String? _errorMessage;
 
   bool get _isValid => _phoneController.text.length == 9;
@@ -66,24 +70,11 @@ class _PhoneLoginScreenState extends State<PhoneLoginScreen> {
     });
 
     try {
-      final PhoneVerificationSession session = await _authService.requestCode(
-        phoneNumber: '+211$number',
-      );
-      if (!mounted) {
-        return;
-      }
-
-      if (session.automaticallyVerified) {
-        Navigator.of(context).popUntil((Route<dynamic> route) => route.isFirst);
-        return;
-      }
-
       await Navigator.of(context).push(
         MaterialPageRoute<void>(
           builder: (_) => OtpScreen(
             phoneNumber: '+211 $number',
-            verificationId: session.verificationId,
-            resendToken: session.resendToken,
+            verificationId: '',
             authService: _authService,
           ),
         ),
@@ -120,7 +111,7 @@ class _PhoneLoginScreenState extends State<PhoneLoginScreen> {
       header: const AuthHeaderIcon(icon: Icons.phone_rounded),
       title: 'Enter your phone number',
       subtitle:
-          'We’ll send you a verification code by SMS to confirm your number.',
+          'We’ll send a code to your WhatsApp from Bird Verify. Continue to request your code.',
       bottom: ElevatedButton(
         onPressed: _submitting ? null : _continue,
         child: _submitting
@@ -183,7 +174,11 @@ class _PhoneLoginScreenState extends State<PhoneLoginScreen> {
                 ),
               ),
             ),
-            onChanged: (_) {
+            onChanged: (value) {
+              if (value.isNotEmpty && !_verificationWarmed && widget.authService == null) {
+                _verificationWarmed = true;
+                unawaited(WhatsAppAuthService.warmAttestation());
+              }
               setState(() {
                 if (_errorMessage?.startsWith('Enter a valid') ?? false) {
                   _errorMessage = null;
@@ -301,3 +296,4 @@ class _PhoneLoginScreenState extends State<PhoneLoginScreen> {
     );
   }
 }
+

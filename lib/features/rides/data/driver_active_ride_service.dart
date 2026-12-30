@@ -1,3 +1,4 @@
+import '../../../services/confirmed_action.dart';
 import 'dart:async';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -213,17 +214,31 @@ class DriverActiveRideService {
   String? _trackedRideId;
   Position? _lastTrackedPosition;
   bool _progressUpdateInFlight = false;
+  bool _isCompletingRide = false;
+  final List<Map<String, dynamic>> _pendingProgress = <Map<String, dynamic>>[];
+  Timer? _progressTimer;
   String? _completedRideId;
+  String? _warmedRideId;
   Map<String, dynamic>? _completion;
 
   Map<String, dynamic>? completionForRide(String rideId) =>
       _completedRideId == rideId ? _completion : null;
 
+  Future<void> warmStatusUpdates(String rideId) async {
+    if (_warmedRideId == rideId) return;
+    _warmedRideId = rideId;
+    try {
+      await _functions.httpsCallable('updateRideStatus',
+        options: HttpsCallableOptions(timeout: const Duration(seconds: 15)))
+        .call<dynamic>(<String, dynamic>{'warmup': true});
+    } on Object { /* Real actions report errors; warmup never blocks the UI. */ }
+  }
+
   Future<String?> getAssignedPassengerPhoto(String rideId) async {
     try {
       final HttpsCallableResult<dynamic> result = await _functions
-          .httpsCallable('getAssignedPassengerPhoto')
-          .call<dynamic>(<String, dynamic>{'rideId': rideId});
+          .httpsCallable('getAssignedPassengerPhoto', options: HttpsCallableOptions(timeout: const Duration(seconds: 12)))
+          .call<dynamic>(<String, dynamic>{'rideId': rideId, 'inlineOnly': true});
       final Object? data = result.data;
       if (data is Map &&
           data['imageBase64'] is String &&
@@ -260,7 +275,9 @@ class DriverActiveRideService {
       final Map<String, dynamic>? data = snapshot.data();
       if (!snapshot.exists || data == null) return null;
       try {
-        return DriverActiveRide.fromMap(rideId: snapshot.id, data: data);
+        final ride = DriverActiveRide.fromMap(rideId: snapshot.id, data: data);
+        if (ride.isActive) unawaited(warmStatusUpdates(ride.rideId));
+        return ride;
       } on FormatException {
         return null;
       }
@@ -271,40 +288,71 @@ class DriverActiveRideService {
     required String rideId,
     required String status,
   }) async {
+    Position? completedPosition;
+    String? completionPresenceId;
     try {
       final Map<String, dynamic> request = <String, dynamic>{
         'rideId': rideId,
         'status': status,
       };
-      if (status == 'completed') {
+      if (status == 'in_progress') {
         final Position? position = await _completionPosition();
+        if (position != null) request['startPoint'] = _pointFromPosition(position);
+      }
+      if (status == 'completed') {
+        completionPresenceId = DriverPresenceService.instance.onlinePresenceId;
+        final Position? position = await _completionPosition();
+        completedPosition = position;
         if (position != null) {
           request['completionPoint'] = _pointFromPosition(position);
+          request['completionGpsCapturedAtMs'] = position.timestamp.millisecondsSinceEpoch;
+          if (completionPresenceId != null) request['completionPresenceId'] = completionPresenceId;
         }
+        // Pause uploads while the server settles the ride. Any in-flight
+        // batch may also be in this snapshot; capture times deduplicate it.
+        _isCompletingRide = true;
+        if (_pendingProgress.length > 120) {
+          throw const DriverRideLifecycleException(
+            'Syncing saved trip distance. Keep the connection on and try again shortly.',
+          );
+        }
+        request['pendingPoints'] = List<Map<String, dynamic>>.of(_pendingProgress);
       }
-      final HttpsCallableResult<dynamic> result = await _functions
-          .httpsCallable('updateRideStatus')
-          .call<dynamic>(request);
-      if (status == 'completed' && result.data is Map) {
+      if (status != 'completed') {
+        await runConfirmedAction(
+          confirmations: _firestore.collection('rides').doc(rideId)
+              .snapshots(includeMetadataChanges: true).map((snapshot) =>
+                !snapshot.metadata.isFromCache && !snapshot.metadata.hasPendingWrites &&
+                snapshot.data()?['status'] == status),
+          send: () async {
+            await _functions.httpsCallable('updateRideStatus',
+              options: HttpsCallableOptions(timeout: const Duration(seconds: 15)))
+              .call<dynamic>(request);
+          },
+        );
+        return;
+      }
+      final confirmed = Completer<Map<String, dynamic>>();
+      final subscription = _firestore.collection('rides').doc(rideId)
+          .snapshots(includeMetadataChanges: true).listen((snapshot) {
+        final data = snapshot.data();
+        if (!confirmed.isCompleted && !snapshot.metadata.isFromCache &&
+            !snapshot.metadata.hasPendingWrites && data?['status'] == 'completed' &&
+            data?['finalFare'] is num) {
+          confirmed.complete(data!);
+        }
+      }, onError: (Object error) { /* Callable remains the fallback. */ });
+      try {
+        final response = _functions.httpsCallable('updateRideStatus',
+          options: HttpsCallableOptions(timeout: const Duration(seconds: 15)))
+          .call<dynamic>(request).then((result) => Map<String, dynamic>.from(result.data as Map));
+        _completion = await Future.any<Map<String, dynamic>>([response, confirmed.future]);
         _completedRideId = rideId;
-        _completion = Map<String, dynamic>.from(result.data as Map);
+      } finally {
+        await subscription.cancel();
       }
       if (status == 'completed') {
-        await stopProgressTracking(rideId);
-        unawaited(
-          Future<void>.sync(
-            () => DriverPushNotificationService.instance.refreshRegistration(),
-          ),
-        );
-        unawaited(
-          Future<void>.sync(
-            () => DriverPresenceService.instance.refreshAvailability(),
-          ).catchError((Object error) {
-            debugPrint(
-              'Driver availability refresh after completion failed: $error',
-            );
-          }),
-        );
+        await _restoreAfterCompletion(rideId, completedPosition, completionPresenceId);
       }
     } on FirebaseFunctionsException catch (error) {
       // A lost callable response must not hide a trip already committed by the server.
@@ -319,7 +367,7 @@ class DriverActiveRideService {
           if (data?['status'] == 'completed' && data?['finalFare'] is num) {
             _completedRideId = rideId;
             _completion = data;
-            await stopProgressTracking(rideId);
+            await _restoreAfterCompletion(rideId, completedPosition, completionPresenceId);
             return;
           }
         } on Object {
@@ -336,7 +384,25 @@ class DriverActiveRideService {
         _ => error.message ?? 'The ride could not be updated right now.',
       };
       throw DriverRideLifecycleException(message, code: error.code);
+    } finally {
+      _isCompletingRide = false;
     }
+  }
+
+  Future<void> _restoreAfterCompletion(String rideId, Position? position, String? presenceId) async {
+    try {
+      await stopProgressTracking(rideId).timeout(const Duration(seconds: 3));
+    } on Object catch (error) {
+      debugPrint('Unable to stop completed trip tracking: $error');
+    }
+    unawaited(Future<void>.sync(() => DriverPushNotificationService.instance.refreshRegistration())
+        .catchError((Object error) { debugPrint('Driver notification recovery failed: $error'); }));
+    if (presenceId == null) return;
+    unawaited(DriverPresenceService.instance.refreshAvailability(
+      position: position, expectedPresenceId: presenceId,
+    ).catchError((Object error) {
+      debugPrint('Driver availability refresh after completion failed: $error');
+    }));
   }
 
   Future<void> startProgressTracking(String rideId) async {
@@ -344,6 +410,9 @@ class DriverActiveRideService {
     if (normalized.isEmpty || _trackedRideId == normalized) return;
     await stopProgressTracking();
     _trackedRideId = normalized;
+    _progressTimer = Timer.periodic(const Duration(seconds: 2), (_) {
+      unawaited(_flushProgress(normalized));
+    });
 
     _trackingSubscription =
         Geolocator.getPositionStream(
@@ -354,7 +423,7 @@ class DriverActiveRideService {
         ).listen(
           (Position position) {
             _lastTrackedPosition = position;
-            unawaited(_recordProgress(normalized, position));
+            _queueProgress(normalized, position);
           },
           onError: (Object error) {
             debugPrint('Active trip distance tracking paused: $error');
@@ -366,24 +435,43 @@ class DriverActiveRideService {
     if (rideId != null && _trackedRideId != rideId) return;
     _trackedRideId = null;
     _lastTrackedPosition = null;
+    _progressTimer?.cancel();
+    _progressTimer = null;
+    _pendingProgress.clear();
     final StreamSubscription<Position>? subscription = _trackingSubscription;
     _trackingSubscription = null;
     await subscription?.cancel();
   }
 
-  Future<void> _recordProgress(String rideId, Position position) async {
-    if (_trackedRideId != rideId || _progressUpdateInFlight) return;
-    if (!position.accuracy.isFinite || position.accuracy > 100) return;
+  void _queueProgress(String rideId, Position position) {
+    if (_trackedRideId != rideId) return;
+    final age = DateTime.now().difference(position.timestamp);
+    if (age.isNegative || age > const Duration(seconds: 15)) return;
+    if (!position.accuracy.isFinite || position.accuracy > 100 ||
+        position.accuracy < 0) return;
+    final point = _pointFromPosition(position)
+      ..['capturedAtMs'] = position.timestamp.millisecondsSinceEpoch;
+    if (_pendingProgress.isNotEmpty &&
+        position.timestamp.millisecondsSinceEpoch <=
+            (_pendingProgress.last['capturedAtMs'] as int)) return;
+    _pendingProgress.add(point);
+  }
+
+  Future<void> _flushProgress(String rideId) async {
+    if (_trackedRideId != rideId || _progressUpdateInFlight ||
+        _isCompletingRide || _pendingProgress.isEmpty) return;
     _progressUpdateInFlight = true;
+    final batch = _pendingProgress.take(120).toList(growable: false);
     try {
-      await _functions.httpsCallable('recordRideProgress').call<dynamic>(
-        <String, dynamic>{
-          'rideId': rideId,
-          'point': _pointFromPosition(position),
-        },
-      );
+      await _functions.httpsCallable('recordRideProgress',
+        options: HttpsCallableOptions(timeout: const Duration(seconds: 10)))
+        .call<dynamic>(<String, dynamic>{'rideId': rideId, 'points': batch});
+      if (_trackedRideId == rideId) {
+        _pendingProgress.removeWhere((point) =>
+          (point['capturedAtMs'] as int) <= (batch.last['capturedAtMs'] as int));
+      }
     } on Object catch (error) {
-      debugPrint('Unable to record active trip distance: $error');
+      debugPrint('Trip distance will retry: $error');
     } finally {
       _progressUpdateInFlight = false;
     }
@@ -488,4 +576,6 @@ DateTime? _optionalTimestamp(Object? value) {
   if (value is DateTime) return value;
   return null;
 }
+
+
 

@@ -25,8 +25,17 @@ class DriverRideOfferLayer extends StatefulWidget {
   State<DriverRideOfferLayer> createState() => _DriverRideOfferLayerState();
 }
 
-class _DriverRideOfferLayerState extends State<DriverRideOfferLayer> {
+class _DriverRideOfferLayerState extends State<DriverRideOfferLayer> with WidgetsBindingObserver {
   DriverRideOfferService? _service;
+  bool _foreground = true;
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    final foreground = state == AppLifecycleState.resumed;
+    if (_foreground == foreground || !mounted) return;
+    setState(() => _foreground = foreground);
+    if (!foreground) unawaited(NotificationAlerts.stopOffer());
+  }
   String? _busyRideId;
   String? _errorMessage;
   late Stream<List<DriverRideOffer>> _pendingOffers;
@@ -55,13 +64,18 @@ class _DriverRideOfferLayerState extends State<DriverRideOfferLayer> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _expiryTimer?.cancel();
+    unawaited(NotificationAlerts.stopOffer());
     super.dispose();
   }
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _foreground = WidgetsBinding.instance.lifecycleState == null ||
+        WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
     _pendingOffers = _offers.watchPendingOffers(widget.driverId);
   }
 
@@ -74,6 +88,7 @@ class _DriverRideOfferLayerState extends State<DriverRideOfferLayer> {
     }
     if (oldWidget.driverId != widget.driverId ||
         oldWidget.service != widget.service) {
+      unawaited(NotificationAlerts.stopOffer());
       _service = widget.service;
       _pendingOffers = _offers.watchPendingOffers(widget.driverId);
     }
@@ -92,6 +107,7 @@ class _DriverRideOfferLayerState extends State<DriverRideOfferLayer> {
       return;
     }
 
+    unawaited(NotificationAlerts.stopOffer());
     setState(() {
       _busyRideId = offer.rideId;
       _errorMessage = null;
@@ -111,6 +127,7 @@ class _DriverRideOfferLayerState extends State<DriverRideOfferLayer> {
       }
 
       if (!mounted || _busyRideId != offer.rideId) return;
+      _expiredVersions.add(_offerVersion(offer));
       ScaffoldMessenger.of(context)
         ..hideCurrentSnackBar()
         ..showSnackBar(
@@ -161,23 +178,18 @@ class _DriverRideOfferLayerState extends State<DriverRideOfferLayer> {
             .toList();
         _scheduleExpiry(offers.isEmpty ? null : offers.first);
         if (offers.isEmpty) {
+          unawaited(NotificationAlerts.stopOffer());
           return Stack(fit: StackFit.expand, children: <Widget>[widget.child]);
         }
 
         final DriverRideOffer offer = offers.first;
-        if (WidgetsBinding.instance.lifecycleState ==
-            AppLifecycleState.resumed) {
-          unawaited(
-            NotificationAlerts.show(
-              eventId: offer.notificationEventId,
-              title: 'New ride request',
-              body:
-                  '${offer.pickupAddress} · ${offer.estimatedFare} ${offer.currencyCode}',
-              urgent: true,
-            ),
-          );
-        }
         final bool busy = _busyRideId == offer.rideId;
+        if (!busy && _foreground) {
+          unawaited(NotificationAlerts.startOffer(
+            eventId: offer.notificationEventId,
+            expiresAt: offer.expiresAt,
+          ));
+        }
 
         return Stack(
           fit: StackFit.expand,
@@ -398,3 +410,4 @@ class _DriverRideOfferLayerState extends State<DriverRideOfferLayer> {
     _ => Icons.local_taxi_rounded,
   };
 }
+

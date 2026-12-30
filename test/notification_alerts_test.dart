@@ -17,10 +17,25 @@ void main() {
           return null;
         });
   });
-  tearDown(() {
+  tearDown(() async {
+    await NotificationAlerts.stopOffer();
     debugDefaultTargetPlatformOverride = null;
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(channel, null);
+  });
+
+  test('offer alarm starts once, stops on response and can restart after failure', () async {
+    final expiry = DateTime.now().add(const Duration(seconds: 30));
+    await NotificationAlerts.startOffer(eventId: 'offer:repeat', expiresAt: expiry);
+    await NotificationAlerts.startOffer(eventId: 'offer:repeat', expiresAt: expiry);
+    expect(calls.map((c) => c.method), ['startOffer']);
+    await NotificationAlerts.stopOffer();
+    await NotificationAlerts.startOffer(eventId: 'offer:repeat', expiresAt: expiry);
+    expect(calls.map((c) => c.method), ['startOffer', 'stopOffer', 'startOffer']);
+  });
+  test('expired offers never start an alarm', () async {
+    await NotificationAlerts.startOffer(eventId: 'expired', expiresAt: DateTime.now().subtract(const Duration(seconds: 1)));
+    expect(calls, isEmpty);
   });
 
   test('duplicate push and live feed events sound only once', () async {
@@ -73,3 +88,4 @@ void main() {
     },
   );
 }
+
