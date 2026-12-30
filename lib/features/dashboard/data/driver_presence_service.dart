@@ -216,6 +216,8 @@ class DriverPresenceService {
   String? _activePresenceId;
   String? _activeDriverId;
   Position? _lastPublishedPosition;
+  bool _refreshingGps = false;
+  String? _activeVehicleType;
   double? _lastPublishedHeading;
   Object? _onlineAttempt;
   String? _confirmedPresenceId;
@@ -441,6 +443,7 @@ class DriverPresenceService {
     _activeDriverId = driverId;
     _activePresenceId = presenceId;
     _activeReference = reference;
+    _activeVehicleType = normalizedVehicleType;
     final double initialHeading = _resolveHeading(initialPosition);
 
     // Create the complete presence first. Realtime Database validates an
@@ -609,6 +612,7 @@ class DriverPresenceService {
       'longitude': position.longitude,
       'heading': DriverHeadingPolicy.normalizedHeading(heading),
       'accuracy': position.accuracy,
+      'gpsUpdatedAt': position.timestamp.millisecondsSinceEpoch,
       'isOnline': true,
       'online': true,
       'vehicleType': vehicleType,
@@ -859,6 +863,28 @@ class DriverPresenceService {
   ) async {
     if (_activePresenceId != presenceId) return;
 
+    final vehicleType = _activeVehicleType;
+    final lastFix = _lastPublishedPosition?.timestamp;
+    if (vehicleType != null && !_refreshingGps &&
+        (lastFix == null || DateTime.now().difference(lastFix) > const Duration(seconds: 30))) {
+      _refreshingGps = true;
+      unawaited(() async {
+        try {
+          final position = await Geolocator.getCurrentPosition(
+            locationSettings: const LocationSettings(
+              accuracy: LocationAccuracy.high, timeLimit: Duration(seconds: 8)));
+          if (_activePresenceId != presenceId) return;
+          final latest = _lastPublishedPosition?.timestamp;
+          if (latest != null && position.timestamp.isBefore(latest)) return;
+          await _publishPosition(reference: reference, presenceId: presenceId,
+            vehicleType: vehicleType, position: position, heading: _resolveHeading(position));
+        } catch (error) {
+          debugPrint('Driver GPS refresh failed: $error');
+        } finally {
+          _refreshingGps = false;
+        }
+      }());
+    }
     // Reconcile server ride locks while online, including after reconnects.
     // A transient failure leaves presence online and retries next heartbeat.
     if (!_reconcilingAvailability) {
@@ -926,6 +952,7 @@ class DriverPresenceService {
     _activePresenceId = null;
     _confirmedPresenceId = null;
     _activeDriverId = null;
+    _activeVehicleType = null;
     _lastPublishedPosition = null;
     _lastPublishedHeading = null;
     _notifyPresence();
@@ -1020,4 +1047,5 @@ class DriverPresenceService {
     );
   }
 }
+
 
