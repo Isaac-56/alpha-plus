@@ -9,7 +9,6 @@ import '../../../core/theme/app_colors.dart';
 import '../../../services/ride_photo_provider.dart';
 import '../../../core/widgets/alpha_components.dart';
 import '../data/driver_active_ride_service.dart';
-import '../../dashboard/data/driver_presence_service.dart';
 
 class DriverActiveRideScope extends InheritedWidget {
   const DriverActiveRideScope({
@@ -133,11 +132,6 @@ class _DriverActiveRideLayerState extends State<DriverActiveRideLayer> {
 
     try {
       await _rides.advanceRide(rideId: ride.rideId, status: nextStatus);
-      if (nextStatus == 'completed') {
-        unawaited(DriverPresenceService.instance.refreshAvailability().catchError((Object error) {
-          debugPrint('Unable to refresh post-trip availability: $error');
-        }));
-      }
       if (nextStatus == 'completed' && mounted) {
         final Map<String, dynamic>? receipt = _rides.completionForRide(
           ride.rideId,

@@ -216,13 +216,16 @@ class DriverPresenceService {
   String? _activePresenceId;
   String? _activeDriverId;
   Position? _lastPublishedPosition;
-  bool _refreshingGps = false;
-  String? _activeVehicleType;
+  DateTime? _acknowledgedGpsAt;
+  Future<void>? _availabilityRecovery;
+  String? _recoveringPresenceId;
+  bool? _connected;
   double? _lastPublishedHeading;
   Object? _onlineAttempt;
   String? _confirmedPresenceId;
   final ValueNotifier<int> _presenceRevision = ValueNotifier<int>(0);
   bool get wantsOnline => _onlineAttempt != null;
+  String? get onlinePresenceId => wantsOnline ? _activePresenceId : null;
   void _notifyPresence() => _presenceRevision.value++;
   PreparedDriverAvailability? _cachedAvailability;
   DateTime? _cachedAvailabilityAt;
@@ -443,7 +446,6 @@ class DriverPresenceService {
     _activeDriverId = driverId;
     _activePresenceId = presenceId;
     _activeReference = reference;
-    _activeVehicleType = normalizedVehicleType;
     final double initialHeading = _resolveHeading(initialPosition);
 
     // Create the complete presence first. Realtime Database validates an
@@ -463,12 +465,9 @@ class DriverPresenceService {
     _startHeartbeat(
       reference: reference,
       presenceId: presenceId,
-      vehicleType: normalizedVehicleType,
     );
     _startConnectionRecovery(
-      reference: reference,
       presenceId: presenceId,
-      vehicleType: normalizedVehicleType,
     );
     // The authoritative presence is already visible at this point. Register
     // disconnect cleanup and the high-accuracy stream in the background so
@@ -600,12 +599,13 @@ class DriverPresenceService {
     required String vehicleType,
     required Position position,
     required double heading,
+    bool recovering = false,
   }) async {
-    if (_activePresenceId != presenceId) return;
+    if (_activePresenceId != presenceId || !wantsOnline) return;
 
     // Preserve backend-owned fields such as activeRideId while refreshing the
     // driver's public location and heartbeat data.
-    await reference.update(<String, Object?>{
+    final Map<String, Object?> data = <String, Object?>{
       'driverId': _activeDriverId,
       'presenceId': presenceId,
       'latitude': position.latitude,
@@ -619,10 +619,36 @@ class DriverPresenceService {
       'vehicleClass': vehicleType,
       'updatedAt': ServerValue.timestamp,
       'lastUpdated': ServerValue.timestamp,
-    });
+    };
+    if (recovering) {
+      final result = await reference.runTransaction((Object? raw) {
+        if (_activePresenceId != presenceId || !wantsOnline || _connected == false) {
+          return Transaction.abort();
+        }
+        final current = raw is Map<Object?, Object?> ? raw : <Object?, Object?>{};
+        final owner = current['presenceId'];
+        if (owner != null && owner != presenceId) return Transaction.abort();
+        final existingGps = current['gpsUpdatedAt'];
+        final next = <Object?, Object?>{...current, ...data};
+        // A stream update or server completion may already have a newer fix.
+        if (existingGps is num && existingGps > position.timestamp.millisecondsSinceEpoch) {
+          for (final key in ['latitude', 'longitude', 'heading', 'accuracy', 'gpsUpdatedAt']) {
+            next[key] = current[key];
+          }
+        }
+        return Transaction.success(next);
+      }, applyLocally: false).timeout(const Duration(seconds: 12));
+      if (!result.committed) {
+        throw const DriverPresenceException('Online session could not be restored.');
+      }
+    } else {
+      await reference.update(data);
+    }
 
     if (_activePresenceId != presenceId) {
       await _removePresenceIfOwned(reference, presenceId);
+    } else if (_acknowledgedGpsAt == null || position.timestamp.isAfter(_acknowledgedGpsAt!)) {
+      _acknowledgedGpsAt = position.timestamp;
     }
   }
 
@@ -641,6 +667,9 @@ class DriverPresenceService {
     _positionSubscription =
         Geolocator.getPositionStream(locationSettings: settings).listen(
           (Position position) {
+            if (_activePresenceId != presenceId || _connected == false) return;
+            final latest = _lastPublishedPosition;
+            if (latest != null && position.timestamp.isBefore(latest.timestamp)) return;
             _positionRestartTimer?.cancel();
             _positionRestartTimer = null;
             _positionRestartAttempts = 0;
@@ -653,6 +682,7 @@ class DriverPresenceService {
                 vehicleType: vehicleType,
                 position: position,
                 heading: heading,
+                recovering: true,
               ).catchError((Object error) {
                 debugPrint('Unable to publish the driver location: $error');
               }),
@@ -722,30 +752,9 @@ class DriverPresenceService {
         );
       }
 
-      final Position position = await Geolocator.getCurrentPosition(
-        locationSettings: const LocationSettings(
-          accuracy: LocationAccuracy.high,
-          timeLimit: Duration(seconds: 12),
-        ),
-      );
-      if (_activePresenceId != presenceId) return;
-
-      final double heading = _resolveHeading(position);
-      await _publishPosition(
-        reference: reference,
-        presenceId: presenceId,
-        vehicleType: vehicleType,
-        position: position,
-        heading: heading,
-      );
-
+      if (_connected == false) return;
+      await refreshAvailability(expectedPresenceId: presenceId);
       _positionRestartAttempts = 0;
-      await _startPositionUpdates(
-        reference: reference,
-        presenceId: presenceId,
-        vehicleType: vehicleType,
-        settings: settings,
-      );
     } on Object catch (error) {
       if (_activePresenceId != presenceId) return;
 
@@ -769,9 +778,7 @@ class DriverPresenceService {
   }
 
   void _startConnectionRecovery({
-    required DatabaseReference reference,
     required String presenceId,
-    required String vehicleType,
   }) {
     unawaited(_connectionSubscription?.cancel());
     _connectionSubscription = _database
@@ -780,6 +787,7 @@ class DriverPresenceService {
         .listen(
           (DatabaseEvent event) {
             if (_activePresenceId != presenceId) return;
+            _connected = event.snapshot.value == true;
             if (event.snapshot.value != true) {
               _confirmedPresenceId = null;
               _notifyPresence();
@@ -788,11 +796,7 @@ class DriverPresenceService {
 
             if (_confirmedPresenceId == presenceId) return;
             unawaited(
-              _restoreConnectedPresence(
-                reference: reference,
-                presenceId: presenceId,
-                vehicleType: vehicleType,
-              ).catchError((Object error) {
+              refreshAvailability(expectedPresenceId: presenceId).catchError((Object error) {
                 debugPrint('Unable to restore driver availability: $error');
               }),
             );
@@ -803,39 +807,9 @@ class DriverPresenceService {
         );
   }
 
-  Future<void> _restoreConnectedPresence({
-    required DatabaseReference reference,
-    required String presenceId,
-    required String vehicleType,
-  }) async {
-    final Position? position = _lastPublishedPosition;
-    if (_activePresenceId != presenceId || position == null) return;
-
-    await reference.onDisconnect().update(<String, Object?>{
-      'isOnline': false,
-      'online': false,
-      'updatedAt': ServerValue.timestamp,
-      'lastUpdated': ServerValue.timestamp,
-    });
-    if (_activePresenceId != presenceId) return;
-
-    await _publishPosition(
-      reference: reference,
-      presenceId: presenceId,
-      vehicleType: vehicleType,
-      position: position,
-      heading: _lastPublishedHeading ?? 0,
-    );
-    if (_activePresenceId != presenceId) return;
-    _confirmedPresenceId = presenceId;
-    _notifyPresence();
-    await _refreshHeartbeat(reference, presenceId);
-  }
-
   void _startHeartbeat({
     required DatabaseReference reference,
     required String presenceId,
-    required String vehicleType,
   }) {
     _heartbeatTimer?.cancel();
     _heartbeatTimer = Timer.periodic(
@@ -844,11 +818,7 @@ class DriverPresenceService {
         unawaited(
           (_confirmedPresenceId == presenceId
                   ? _refreshHeartbeat(reference, presenceId)
-                  : _restoreConnectedPresence(
-                      reference: reference,
-                      presenceId: presenceId,
-                      vehicleType: vehicleType,
-                    ))
+                  : refreshAvailability(expectedPresenceId: presenceId))
               .catchError((Object error) {
                 debugPrint('Unable to refresh driver availability: $error');
               }),
@@ -863,27 +833,11 @@ class DriverPresenceService {
   ) async {
     if (_activePresenceId != presenceId) return;
 
-    final vehicleType = _activeVehicleType;
-    final lastFix = _lastPublishedPosition?.timestamp;
-    if (vehicleType != null && !_refreshingGps &&
-        (lastFix == null || DateTime.now().difference(lastFix) > const Duration(seconds: 30))) {
-      _refreshingGps = true;
-      unawaited(() async {
-        try {
-          final position = await Geolocator.getCurrentPosition(
-            locationSettings: const LocationSettings(
-              accuracy: LocationAccuracy.high, timeLimit: Duration(seconds: 8)));
-          if (_activePresenceId != presenceId) return;
-          final latest = _lastPublishedPosition?.timestamp;
-          if (latest != null && position.timestamp.isBefore(latest)) return;
-          await _publishPosition(reference: reference, presenceId: presenceId,
-            vehicleType: vehicleType, position: position, heading: _resolveHeading(position));
-        } catch (error) {
-          debugPrint('Driver GPS refresh failed: $error');
-        } finally {
-          _refreshingGps = false;
-        }
-      }());
+    if (_connected == false) return;
+    final lastFix = _acknowledgedGpsAt;
+    if (lastFix == null || DateTime.now().difference(lastFix) > const Duration(seconds: 30)) {
+      await refreshAvailability(expectedPresenceId: presenceId);
+      return;
     }
     // Reconcile server ride locks while online, including after reconnects.
     // A transient failure leaves presence online and retries next heartbeat.
@@ -906,8 +860,8 @@ class DriverPresenceService {
       );
     }
 
-    await reference.runTransaction((Object? currentValue) {
-      if (_activePresenceId != presenceId ||
+    final result = await reference.runTransaction((Object? currentValue) {
+      if (_activePresenceId != presenceId || !wantsOnline || _connected == false ||
           currentValue is! Map<Object?, Object?> ||
           currentValue['presenceId'] != presenceId) {
         return Transaction.abort();
@@ -920,16 +874,91 @@ class DriverPresenceService {
         'updatedAt': ServerValue.timestamp,
         'lastUpdated': ServerValue.timestamp,
       });
-    });
+    }, applyLocally: false).timeout(const Duration(seconds: 12));
+    if (!result.committed && _activePresenceId == presenceId) {
+      await refreshAvailability(expectedPresenceId: presenceId);
+    }
   }
 
-  Future<void> refreshAvailability() async {
+  /// Re-register the existing working session after a trip, reconnect, or
+  /// stale GPS. No toggle, new presence ID, or cached eligibility shortcut.
+  Future<void> refreshAvailability({Position? position, String? expectedPresenceId}) async {
     final DatabaseReference? reference = _activeReference;
     final String? presenceId = _activePresenceId;
-    if (reference == null || presenceId == null) return;
+    if (reference == null || presenceId == null || !wantsOnline || _connected == false ||
+        (expectedPresenceId != null && expectedPresenceId != presenceId)) return;
+    if (_recoveringPresenceId == presenceId && _availabilityRecovery != null) {
+      return _availabilityRecovery!;
+    }
     _cachedAvailability = null;
     _cachedAvailabilityAt = null;
-    await _refreshHeartbeat(reference, presenceId);
+    _recoveringPresenceId = presenceId;
+    final recovery = _registerExistingSession(reference, presenceId, position);
+    _availabilityRecovery = recovery;
+    try {
+      await recovery;
+    } on Object {
+      if (_activePresenceId == presenceId) {
+        _confirmedPresenceId = null;
+        _notifyPresence();
+      }
+      rethrow;
+    } finally {
+      if (identical(_availabilityRecovery, recovery)) {
+        _availabilityRecovery = null;
+        _recoveringPresenceId = null;
+      }
+    }
+  }
+
+  Future<void> _registerExistingSession(DatabaseReference reference, String presenceId, Position? completedPosition) async {
+    bool stillOnline() => wantsOnline && _activePresenceId == presenceId &&
+        _connected != false && _auth.currentUser?.uid == _activeDriverId;
+    bool fresh(Position? point) => point != null &&
+        DriverAvailabilityPolicy.isCachedPositionFresh(point.timestamp) &&
+        DateTime.now().difference(point.timestamp) <= const Duration(seconds: 30) &&
+        point.latitude.isFinite && point.latitude.abs() <= 90 &&
+        point.longitude.isFinite && point.longitude.abs() <= 180 &&
+        point.accuracy.isFinite && point.accuracy >= 0 && point.accuracy <= 10000;
+    if (!stillOnline()) return;
+    // Always revalidate the server locks and location access as on manual ON.
+    // A recently captured completion position avoids a second GPS round trip.
+    Future<Position> resolveFix() async {
+      Position? position = completedPosition;
+      if (!fresh(position)) {
+        try {
+          position = await Geolocator.getCurrentPosition(locationSettings: const LocationSettings(
+            accuracy: LocationAccuracy.high, timeLimit: Duration(seconds: 8)));
+        } on Object {
+          position = await Geolocator.getLastKnownPosition();
+        }
+      }
+      if (!fresh(position)) throw const DriverPresenceException('Waiting for a fresh GPS location.');
+      return position!;
+    }
+    final (prepared, position) = await prepareDriverOnline(_prepareAvailability(), resolveFix());
+    if (!stillOnline()) return;
+    if (!fresh(position)) throw const DriverPresenceException('Waiting for a fresh GPS location.');
+    final vehicleType = DriverAvailabilityPolicy.normalizedVehicleType(prepared.vehicleType);
+    if (vehicleType.isEmpty) throw const DriverPresenceException('Your ride category is unavailable.');
+    final latest = _lastPublishedPosition;
+    final fix = latest != null && fresh(latest) && latest.timestamp.isAfter(position.timestamp) ? latest : position;
+    await _publishPosition(reference: reference, presenceId: presenceId,
+      vehicleType: vehicleType, position: fix, heading: _resolveHeading(fix), recovering: true);
+    if (!stillOnline()) return;
+    await reference.onDisconnect().update(<String, Object?>{
+      'isOnline': false, 'online': false,
+      'updatedAt': ServerValue.timestamp, 'lastUpdated': ServerValue.timestamp,
+    }).timeout(const Duration(seconds: 8));
+    if (!stillOnline()) return;
+    _confirmedPresenceId = presenceId;
+    _notifyPresence();
+    _cachedAvailability = prepared;
+    _cachedAvailabilityDriverId = _activeDriverId;
+    _cachedAvailabilityAt = DateTime.now();
+    // Restart the native location listener even if it never emitted onDone.
+    await _startPositionUpdates(reference: reference, presenceId: presenceId,
+      vehicleType: vehicleType, settings: _onlineLocationSettings());
   }
 
   Future<void> goOffline() => _clearPresence(cancelOnlineAttempt: true);
@@ -952,8 +981,11 @@ class DriverPresenceService {
     _activePresenceId = null;
     _confirmedPresenceId = null;
     _activeDriverId = null;
-    _activeVehicleType = null;
     _lastPublishedPosition = null;
+    _acknowledgedGpsAt = null;
+    _connected = null;
+    _availabilityRecovery = null;
+    _recoveringPresenceId = null;
     _lastPublishedHeading = null;
     _notifyPresence();
     await Future.wait<void>(<Future<void>>[

@@ -288,6 +288,8 @@ class DriverActiveRideService {
     required String rideId,
     required String status,
   }) async {
+    Position? completedPosition;
+    String? completionPresenceId;
     try {
       final Map<String, dynamic> request = <String, dynamic>{
         'rideId': rideId,
@@ -298,9 +300,13 @@ class DriverActiveRideService {
         if (position != null) request['startPoint'] = _pointFromPosition(position);
       }
       if (status == 'completed') {
+        completionPresenceId = DriverPresenceService.instance.onlinePresenceId;
         final Position? position = await _completionPosition();
+        completedPosition = position;
         if (position != null) {
           request['completionPoint'] = _pointFromPosition(position);
+          request['completionGpsCapturedAtMs'] = position.timestamp.millisecondsSinceEpoch;
+          if (completionPresenceId != null) request['completionPresenceId'] = completionPresenceId;
         }
         // Pause uploads while the server settles the ride. Any in-flight
         // batch may also be in this snapshot; capture times deduplicate it.
@@ -346,21 +352,7 @@ class DriverActiveRideService {
         await subscription.cancel();
       }
       if (status == 'completed') {
-        await stopProgressTracking(rideId);
-        unawaited(
-          Future<void>.sync(
-            () => DriverPushNotificationService.instance.refreshRegistration(),
-          ),
-        );
-        unawaited(
-          Future<void>.sync(
-            () => DriverPresenceService.instance.refreshAvailability(),
-          ).catchError((Object error) {
-            debugPrint(
-              'Driver availability refresh after completion failed: $error',
-            );
-          }),
-        );
+        await _restoreAfterCompletion(rideId, completedPosition, completionPresenceId);
       }
     } on FirebaseFunctionsException catch (error) {
       // A lost callable response must not hide a trip already committed by the server.
@@ -375,7 +367,7 @@ class DriverActiveRideService {
           if (data?['status'] == 'completed' && data?['finalFare'] is num) {
             _completedRideId = rideId;
             _completion = data;
-            await stopProgressTracking(rideId);
+            await _restoreAfterCompletion(rideId, completedPosition, completionPresenceId);
             return;
           }
         } on Object {
@@ -395,6 +387,22 @@ class DriverActiveRideService {
     } finally {
       _isCompletingRide = false;
     }
+  }
+
+  Future<void> _restoreAfterCompletion(String rideId, Position? position, String? presenceId) async {
+    try {
+      await stopProgressTracking(rideId);
+    } on Object catch (error) {
+      debugPrint('Unable to stop completed trip tracking: $error');
+    }
+    unawaited(Future<void>.sync(() => DriverPushNotificationService.instance.refreshRegistration())
+        .catchError((Object error) { debugPrint('Driver notification recovery failed: $error'); }));
+    if (presenceId == null) return;
+    unawaited(DriverPresenceService.instance.refreshAvailability(
+      position: position, expectedPresenceId: presenceId,
+    ).catchError((Object error) {
+      debugPrint('Driver availability refresh after completion failed: $error');
+    }));
   }
 
   Future<void> startProgressTracking(String rideId) async {

@@ -49,7 +49,11 @@ class _Event extends Fake implements DatabaseEvent {
   final DataSnapshot snapshot;
 }
 
-class _TransactionResult extends Fake implements TransactionResult {}
+class _TransactionResult extends Fake implements TransactionResult {
+  _TransactionResult(this.committed);
+  @override
+  final bool committed;
+}
 
 class _Disconnect extends Fake implements OnDisconnect {
   @override
@@ -82,7 +86,14 @@ class _Reference extends Fake implements DatabaseReference {
   Future<TransactionResult> runTransaction(
     TransactionHandler transactionHandler, {
     bool applyLocally = true,
-  }) async => _TransactionResult();
+  }) async {
+    final result = transactionHandler(value.isEmpty ? null : Map<String, Object?>.from(value));
+    if (result.aborted) return _TransactionResult(false);
+    writes++;
+    value = result.value == null ? <String, Object?>{} : Map<String, Object?>.from(result.value as Map);
+    events.add(_Event(Map<String, Object?>.from(value)));
+    return _TransactionResult(true);
+  }
 }
 
 class _Database extends Fake implements FirebaseDatabase {
@@ -99,6 +110,8 @@ class _Database extends Fake implements FirebaseDatabase {
 
 class _Location extends GeolocatorPlatform {
   Completer<LocationPermission>? permission;
+  Completer<Position>? pendingFix;
+  int streamStarts = 0;
   final StreamController<Position> positions =
       StreamController<Position>.broadcast();
   Position get position => Position(
@@ -124,8 +137,13 @@ class _Location extends GeolocatorPlatform {
     bool forceLocationManager = false,
   }) async => position;
   @override
-  Stream<Position> getPositionStream({LocationSettings? locationSettings}) =>
-      positions.stream;
+  Future<Position> getCurrentPosition({LocationSettings? locationSettings}) =>
+      pendingFix?.future ?? Future<Position>.value(position);
+  @override
+  Stream<Position> getPositionStream({LocationSettings? locationSettings}) {
+    streamStarts++;
+    return positions.stream;
+  }
 }
 
 void main() {
@@ -164,6 +182,7 @@ void main() {
     await Future<void>.delayed(Duration.zero);
     await startup;
     expect(states.last, isTrue);
+    final session = database.presence.value['presenceId'];
     database.connection.events.add(_Event(false));
     await Future<void>.delayed(Duration.zero);
     expect(states.last, isFalse);
@@ -176,10 +195,28 @@ void main() {
     await Future<void>.delayed(Duration.zero);
     expect(states.last, isTrue);
     expect(database.presence.writes, 2);
+    expect(database.presence.value['presenceId'], session);
+    expect(database.presence.value['gpsUpdatedAt'], isA<int>());
+    final streamsBeforeTrips = location.streamStarts;
+    for (var ride = 0; ride < 3; ride++) {
+      final fix = location.position;
+      await service.refreshAvailability(position: fix, expectedPresenceId: session as String);
+      expect(database.presence.value['presenceId'], session);
+      expect(database.presence.value['isOnline'], isTrue);
+      expect(database.presence.value['gpsUpdatedAt'], fix.timestamp.millisecondsSinceEpoch);
+    }
+    expect(location.streamStarts, streamsBeforeTrips + 3);
+    // Going offline while fresh GPS is pending must invalidate recovery.
+    location.pendingFix = Completer<Position>();
+    final recovering = service.refreshAvailability();
+    await Future<void>.delayed(Duration.zero);
     await service.goOffline();
+    location.pendingFix!.complete(location.position);
+    await recovering;
     await Future<void>.delayed(Duration.zero);
     expect(service.wantsOnline, isFalse);
     expect(states.last, isFalse);
+    expect(database.presence.value, isEmpty);
     await subscription.cancel();
     await database.close();
     await location.positions.close();
