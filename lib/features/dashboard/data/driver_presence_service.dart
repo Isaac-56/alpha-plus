@@ -861,8 +861,11 @@ class DriverPresenceService {
     }
 
     final result = await reference.runTransaction((Object? currentValue) {
-      if (_activePresenceId != presenceId || !wantsOnline || _connected == false ||
-          currentValue is! Map<Object?, Object?> ||
+      if (_activePresenceId != presenceId || !wantsOnline || _connected == false) {
+        return Transaction.abort();
+      }
+      if (currentValue == null) return Transaction.success(null);
+      if (currentValue is! Map<Object?, Object?> ||
           currentValue['presenceId'] != presenceId) {
         return Transaction.abort();
       }
@@ -875,7 +878,7 @@ class DriverPresenceService {
         'lastUpdated': ServerValue.timestamp,
       });
     }, applyLocally: false).timeout(const Duration(seconds: 12));
-    if (!result.committed && _activePresenceId == presenceId) {
+    if ((!result.committed || !result.snapshot.exists) && _activePresenceId == presenceId) {
       await refreshAvailability(expectedPresenceId: presenceId);
     }
   }
@@ -925,6 +928,10 @@ class DriverPresenceService {
     // A recently captured completion position avoids a second GPS round trip.
     Future<Position> resolveFix() async {
       Position? position = completedPosition;
+      final latest = _lastPublishedPosition;
+      if (fresh(latest) && (!fresh(position) || latest!.timestamp.isAfter(position!.timestamp))) {
+        position = latest;
+      }
       if (!fresh(position)) {
         try {
           position = await Geolocator.getCurrentPosition(locationSettings: const LocationSettings(
@@ -1008,6 +1015,7 @@ class DriverPresenceService {
     String presenceId,
   ) async {
     await reference.runTransaction((Object? currentValue) {
+      if (currentValue == null) return Transaction.success(null);
       if (currentValue is! Map<Object?, Object?> ||
           currentValue['presenceId'] != presenceId) {
         return Transaction.abort();

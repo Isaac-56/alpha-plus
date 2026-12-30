@@ -31,6 +31,7 @@ class DriverPushNotificationService {
 
   StreamSubscription<String>? _tokenSubscription;
   StreamSubscription<RemoteMessage>? _messageSubscription;
+  StreamSubscription<RemoteMessage>? _openedSubscription;
   String? _driverId;
   String? _registeredToken;
   Timer? _registrationRetryTimer;
@@ -44,6 +45,8 @@ class DriverPushNotificationService {
 
     await _tokenSubscription?.cancel();
     await _messageSubscription?.cancel();
+    await _openedSubscription?.cancel();
+    _openedSubscription = null;
     _messageSubscription = null;
     _tokenSubscription = null;
     _driverId = normalizedDriverId;
@@ -66,8 +69,11 @@ class DriverPushNotificationService {
         sound: true,
         provisional: false,
       );
-      if (settings.authorizationStatus == AuthorizationStatus.denied) return;
-
+      // Keep token and tap listeners installed even if permission was denied.
+      // A later Settings change is handled by the registration retry.
+      if (settings.authorizationStatus == AuthorizationStatus.denied) {
+        debugPrint('Ride notifications are disabled in device settings.');
+      }
       await _messaging.setForegroundNotificationPresentationOptions(
         alert: true,
         badge: true,
@@ -78,9 +84,9 @@ class DriverPushNotificationService {
       ) {
         if (_driverId != normalizedDriverId) return;
         final bool rideOffer = message.data['type'] == 'ride_offer';
-        final String eventId = rideOffer
-            ? message.data['eventId'] ?? 'ride_offer:${message.data['rideId']}'
-            : message.data['eventId'] ??
+        // The authenticated Firestore offer layer owns foreground ride audio.
+        if (rideOffer) return;
+        final String eventId = message.data['eventId'] ??
                   message.messageId ??
                   'update:${message.sentTime}';
         unawaited(
@@ -88,10 +94,22 @@ class DriverPushNotificationService {
             eventId: eventId,
             title: message.notification?.title ?? 'Alpha Plus update',
             body: message.notification?.body ?? '',
-            urgent: rideOffer,
+            urgent: false,
           ),
         );
       });
+      void opened(RemoteMessage message) {
+        if (_driverId != normalizedDriverId || message.data['type'] != 'ride_offer') return;
+        final eventId = message.data['eventId'];
+        if (eventId != null) unawaited(NotificationAlerts.markSystemDelivered(eventId));
+        // The shell's live Firestore stream displays only an authorized, pending offer.
+      }
+      _openedSubscription = FirebaseMessaging.onMessageOpenedApp.listen(opened);
+      unawaited(_messaging.getInitialMessage().then<void>((initial) {
+        if (initial != null) opened(initial);
+      }).catchError((Object error) {
+        debugPrint('Unable to read notification launch: $error');
+      }));
       _tokenSubscription = _messaging.onTokenRefresh.listen(
         (String refreshedToken) {
           if (_driverId != normalizedDriverId) return;
@@ -172,6 +190,8 @@ class DriverPushNotificationService {
     await _tokenSubscription?.cancel();
     _tokenSubscription = null;
     await _messageSubscription?.cancel();
+    await _openedSubscription?.cancel();
+    _openedSubscription = null;
     _messageSubscription = null;
 
     if (!unregister || token == null) return;

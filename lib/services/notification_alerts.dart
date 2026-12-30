@@ -7,10 +7,17 @@ class NotificationAlerts {
   static final Set<String> _delivered = <String>{};
 
   static String? _activeOffer;
+  static final Set<String> _systemDelivered = <String>{};
+
+  static Future<void> markSystemDelivered(String eventId) async {
+    _systemDelivered.add(eventId);
+    if (_systemDelivered.length > 200) _systemDelivered.remove(_systemDelivered.first);
+    if (_activeOffer == eventId) await stopOffer();
+  }
 
   static Future<void> startOffer({required String eventId, required DateTime expiresAt}) async {
     if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return;
-    if (_activeOffer == eventId) return;
+    if (_activeOffer == eventId || _systemDelivered.contains(eventId)) return;
     final remaining = expiresAt.difference(DateTime.now()).inMilliseconds;
     if (remaining <= 0) { await stopOffer(); return; }
     _activeOffer = eventId;

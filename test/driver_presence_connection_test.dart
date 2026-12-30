@@ -41,6 +41,8 @@ class _Snapshot extends Fake implements DataSnapshot {
   _Snapshot(this.value);
   @override
   final Object? value;
+  @override
+  bool get exists => value != null && (value is! Map || (value as Map).isNotEmpty);
 }
 
 class _Event extends Fake implements DatabaseEvent {
@@ -50,7 +52,9 @@ class _Event extends Fake implements DatabaseEvent {
 }
 
 class _TransactionResult extends Fake implements TransactionResult {
-  _TransactionResult(this.committed);
+  _TransactionResult(this.committed, Object? value) : snapshot = _Snapshot(value);
+  @override
+  final DataSnapshot snapshot;
   @override
   final bool committed;
 }
@@ -68,6 +72,7 @@ class _Reference extends Fake implements DatabaseReference {
   Map<String, Object?> value = <String, Object?>{};
   Completer<void>? nextAcknowledgement;
   int writes = 0;
+  bool coldTransactions = false;
   @override
   Stream<DatabaseEvent> get onValue => events.stream;
   @override
@@ -87,12 +92,15 @@ class _Reference extends Fake implements DatabaseReference {
     TransactionHandler transactionHandler, {
     bool applyLocally = true,
   }) async {
+    if (coldTransactions && transactionHandler(null).aborted) {
+      return _TransactionResult(false, value);
+    }
     final result = transactionHandler(value.isEmpty ? null : Map<String, Object?>.from(value));
-    if (result.aborted) return _TransactionResult(false);
+    if (result.aborted) return _TransactionResult(false, value);
     writes++;
     value = result.value == null ? <String, Object?>{} : Map<String, Object?>.from(result.value as Map);
     events.add(_Event(Map<String, Object?>.from(value)));
-    return _TransactionResult(true);
+    return _TransactionResult(true, value);
   }
 }
 
@@ -183,6 +191,7 @@ void main() {
     await startup;
     expect(states.last, isTrue);
     final session = database.presence.value['presenceId'];
+    database.presence.coldTransactions = true;
     database.connection.events.add(_Event(false));
     await Future<void>.delayed(Duration.zero);
     expect(states.last, isFalse);

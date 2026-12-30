@@ -13,6 +13,10 @@ import io.flutter.embedding.android.FlutterFragmentActivity
 
 class MainActivity : FlutterFragmentActivity() {
     private val offerAlarm = OfferAlarm()
+    override fun onPause() {
+        offerAlarm.stop()
+        super.onPause()
+    }
     override fun onDestroy() {
         offerAlarm.stop()
         super.onDestroy()
@@ -26,6 +30,7 @@ class MainActivity : FlutterFragmentActivity() {
         val soundUri = Uri.parse("android.resource://$packageName/raw/$soundName")
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             for ((id, name, importance) in listOf(
+                Triple("alpha_driver_requests_v3", "Incoming ride requests", NotificationManager.IMPORTANCE_HIGH),
                 Triple("alpha_ride_alerts_luxe_v2", "Ride requests and updates", NotificationManager.IMPORTANCE_HIGH),
                 Triple("alpha_updates_luxe_v2", "News and discounts", NotificationManager.IMPORTANCE_DEFAULT)
             )) {

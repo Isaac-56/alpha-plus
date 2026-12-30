@@ -391,7 +391,7 @@ class DriverActiveRideService {
 
   Future<void> _restoreAfterCompletion(String rideId, Position? position, String? presenceId) async {
     try {
-      await stopProgressTracking(rideId);
+      await stopProgressTracking(rideId).timeout(const Duration(seconds: 3));
     } on Object catch (error) {
       debugPrint('Unable to stop completed trip tracking: $error');
     }
